@@ -1,0 +1,433 @@
+# DecentralizedFreightHub - Multi-Carrier Logistics Management Platform
+
+A comprehensive Clarity smart contract system for managing freight shipments across multiple carriers on the Stacks blockchain. This platform provides a trustless escrow system, competitive bidding marketplace, and automated payment distribution for logistics operations.
+
+##  Features
+### Core Functionality
+- **Trustless Escrow System**: Secure payment holding until shipment completion
+- **Competitive Bidding Marketplace**: Carriers bid on available shipments
+- **Automated Payment Distribution**: Smart contract handles payment splits and fees
+- **Carrier Reputation Management**: Track ratings and delivery history
+- **Dispute Resolution**: Built-in arbitration mechanism
+- **Platform Fee Collection**: Configurable fee structure (default 2.5%)
+
+### Security Features
+- Input validation for all user-provided data
+- Access control with role-based permissions
+- Status transition validation
+- Protected administrative functions
+- Duplicate entry prevention
+
+##  Contract Overview
+### Constants
+#### Error Codes
+```clarity
+ERR-OWNER-ONLY (u100)                  - Only contract administrator can execute
+ERR-NOT-FOUND (u101)                   - Record not found
+ERR-UNAUTHORIZED-ACCESS (u102)         - Caller lacks permission
+ERR-INVALID-STATUS-TRANSITION (u103)   - Invalid shipment status change
+ERR-INSUFFICIENT-PAYMENT (u104)        - Payment amount too low
+ERR-DUPLICATE-ENTRY (u105)             - Entry already exists
+ERR-INVALID-AMOUNT-VALUE (u106)        - Invalid amount specified
+ERR-CARRIER-NOT-APPROVED (u107)        - Carrier not approved by admin
+ERR-SHIPMENT-LOCKED (u108)             - Shipment cannot be modified
+ERR-INVALID-RATING-RANGE (u109)        - Rating outside valid range
+ERR-BID-NOT-ACCEPTED (u110)            - Bid was not accepted
+ERR-INVALID-INPUT (u111)               - Invalid input data
+```
+
+#### Shipment Status
+```clarity
+SHIPMENT-STATUS-PENDING (u0)           - Awaiting carrier assignment
+SHIPMENT-STATUS-CARRIER-ASSIGNED (u1)  - Carrier selected, not started
+SHIPMENT-STATUS-IN-TRANSIT (u2)        - Shipment in progress
+SHIPMENT-STATUS-COMPLETED (u3)         - Delivery confirmed
+SHIPMENT-STATUS-DISPUTE-OPEN (u4)      - Dispute raised
+SHIPMENT-STATUS-CANCELLED (u5)         - Shipment cancelled
+```
+
+#### Configuration
+- **MAX-PLATFORM-FEE-BASIS-POINTS**: 1000 (10% maximum)
+- **MIN-CARRIER-RATING**: 1 star
+- **MAX-CARRIER-RATING**: 5 stars
+- **DEFAULT-PLATFORM-FEE**: 250 basis points (2.5%)
+
+##  Core Functions
+### Carrier Management
+
+#### `register-as-carrier`
+Register a new carrier profile on the platform.
+
+```clarity
+(register-as-carrier (business-name (string-ascii 50)))
+```
+**Parameters:**
+- `business-name`: Company or business name (1-50 characters)
+
+**Returns:** `(ok true)` on success
+
+**Example:**
+```clarity
+(contract-call? .freight-ledger register-as-carrier "FastShip Logistics")
+```
+
+---
+
+#### `approve-carrier-registration`
+Admin-only function to approve a registered carrier.
+
+```clarity
+(approve-carrier-registration (carrier-wallet-address principal))
+```
+**Parameters:**
+- `carrier-wallet-address`: Principal address of the carrier to approve
+
+**Permissions:** Contract administrator only
+
+---
+
+#### `revoke-carrier-approval`
+Admin-only function to revoke carrier approval.
+
+```clarity
+(revoke-carrier-approval (carrier-wallet-address principal))
+```
+**Parameters:**
+- `carrier-wallet-address`: Principal address of the carrier
+
+**Permissions:** Contract administrator only
+
+---
+
+#### `submit-carrier-rating`
+Submit a rating for a carrier (1-5 stars).
+
+```clarity
+(submit-carrier-rating (carrier-wallet-address principal) (rating-value uint))
+```
+**Parameters:**
+- `carrier-wallet-address`: Carrier to rate
+- `rating-value`: Rating from 1 to 5
+
+**Note:** Ratings are averaged across all submissions
+
+---
+
+### Shipment Lifecycle
+#### `create-new-shipment`
+Create a new shipment and lock payment in escrow.
+
+```clarity
+(create-new-shipment 
+  (pickup-location (string-ascii 100))
+  (delivery-location (string-ascii 100))
+  (cargo-weight-kg uint)
+  (declared-cargo-value uint)
+  (total-payment-amount uint))
+```
+**Parameters:**
+- `pickup-location`: Origin address
+- `delivery-location`: Destination address
+- `cargo-weight-kg`: Weight in kilograms
+- `declared-cargo-value`: Declared value (must be > 0)
+- `total-payment-amount`: Total payment (locked in escrow)
+
+**Returns:** `(ok shipment-id)` - The new shipment identifier
+
+**Example:**
+```clarity
+(contract-call? .freight-ledger create-new-shipment 
+  "123 Main St, New York, NY"
+  "456 Oak Ave, Los Angeles, CA"
+  u1500
+  u50000
+  u10000)
+```
+
+---
+
+#### `cancel-pending-shipment`
+Cancel a shipment and refund the shipper (only for pending shipments).
+
+```clarity
+(cancel-pending-shipment (shipment-identifier uint))
+```
+**Parameters:**
+- `shipment-identifier`: ID of the shipment to cancel
+
+**Permissions:** Shipment creator only
+
+---
+
+### Bidding System
+#### `submit-carrier-bid`
+Carrier submits a bid for a pending shipment.
+
+```clarity
+(submit-carrier-bid (shipment-identifier uint) (proposed-payment-amount uint))
+```
+**Parameters:**
+- `shipment-identifier`: Shipment to bid on
+- `proposed-payment-amount`: Proposed carrier fee
+
+**Requirements:**
+- Carrier must be approved
+- Shipment must be in pending status
+
+---
+
+#### `accept-carrier-bid`
+Shipper accepts a carrier's bid.
+
+```clarity
+(accept-carrier-bid (shipment-identifier uint) (selected-carrier-address principal))
+```
+**Parameters:**
+- `shipment-identifier`: Shipment ID
+- `selected-carrier-address`: Carrier's principal address
+
+**Permissions:** Shipment creator only
+
+**Effect:** Assigns carrier and changes status to CARRIER-ASSIGNED
+
+---
+
+### Shipment Operations
+#### `initiate-shipment-transit`
+Carrier marks shipment as in-transit.
+
+```clarity
+(initiate-shipment-transit (shipment-identifier uint))
+```
+**Parameters:**
+- `shipment-identifier`: Shipment ID
+
+**Permissions:** Assigned carrier only
+
+---
+
+#### `finalize-shipment-delivery`
+Shipper confirms delivery completion, triggering payment release.
+
+```clarity
+(finalize-shipment-delivery (shipment-identifier uint))
+```
+**Parameters:**
+- `shipment-identifier`: Shipment ID
+
+**Permissions:** Shipment creator only
+
+**Payment Distribution:**
+1. Platform fee sent to contract administrator
+2. Net payment sent to carrier
+3. Carrier's completed delivery count incremented
+
+---
+
+### Dispute Management
+#### `open-shipment-dispute`
+Open a dispute for a shipment.
+
+```clarity
+(open-shipment-dispute (shipment-identifier uint) (dispute-description (string-ascii 200)))
+```
+**Parameters:**
+- `shipment-identifier`: Shipment ID
+- `dispute-description`: Description of the issue
+
+**Permissions:** Shipper or assigned carrier
+
+---
+
+#### `resolve-shipment-dispute`
+Admin resolves a dispute by either refunding shipper or paying carrier.
+
+```clarity
+(resolve-shipment-dispute (shipment-identifier uint) (should-refund-shipper bool))
+```
+**Parameters:**
+- `shipment-identifier`: Shipment ID
+- `should-refund-shipper`: `true` to refund shipper, `false` to pay carrier
+
+**Permissions:** Contract administrator only
+
+**Payment Logic:**
+- If `true`: Full refund to shipper, shipment cancelled
+- If `false`: Carrier receives payment minus platform fee
+
+---
+
+### Administrative Functions
+
+#### `update-platform-fee-rate`
+Update the platform fee percentage.
+
+```clarity
+(update-platform-fee-rate (new-fee-basis-points uint))
+```
+**Parameters:**
+- `new-fee-basis-points`: New fee in basis points (max 1000 = 10%)
+
+**Permissions:** Contract administrator only
+
+**Example:**
+```clarity
+;; Set fee to 3% (300 basis points)
+(contract-call? .freight-ledger update-platform-fee-rate u300)
+```
+
+---
+
+##  Read-Only Functions
+### `get-carrier-profile`
+Retrieve carrier information.
+
+```clarity
+(get-carrier-profile (carrier-wallet-address principal))
+```
+
+**Returns:**
+```clarity
+{
+  business-name: (string-ascii 50),
+  is-approved: bool,
+  average-rating: uint,
+  completed-delivery-count: uint
+}
+```
+
+---
+
+### `get-shipment-details`
+Retrieve shipment information.
+
+```clarity
+(get-shipment-details (shipment-identifier uint))
+```
+
+**Returns:** Full shipment record with all details
+
+---
+
+### `get-carrier-bid-details`
+Retrieve a specific carrier's bid.
+
+```clarity
+(get-carrier-bid-details (shipment-identifier uint) (carrier-wallet-address principal))
+```
+
+---
+
+### `get-shipment-escrow-amount`
+Check escrowed funds for a shipment.
+
+```clarity
+(get-shipment-escrow-amount (shipment-identifier uint))
+```
+---
+### `calculate-platform-fee`
+Calculate platform fee for a payment amount.
+
+```clarity
+(calculate-platform-fee (total-payment-amount uint))
+```
+
+---
+
+### `calculate-carrier-net-payment`
+Calculate carrier's net payment after platform fee.
+
+```clarity
+(calculate-carrier-net-payment (total-payment-amount uint))
+```
+
+---
+
+### `get-next-shipment-id`
+Get the next available shipment ID.
+
+```clarity
+(get-next-shipment-id)
+```
+
+---
+
+### `get-current-platform-fee-rate`
+Get current platform fee rate in basis points.
+
+```clarity
+(get-current-platform-fee-rate)
+```
+
+---
+
+##  Typical Workflow
+### 1. Carrier Onboarding
+```clarity
+;; Carrier registers
+(contract-call? .freight-ledger register-as-carrier "FastShip Inc")
+
+;; Admin approves
+(contract-call? .freight-ledger approve-carrier-registration 'SP...)
+```
+
+### 2. Shipment Creation & Bidding
+```clarity
+;; Shipper creates shipment
+(contract-call? .freight-ledger create-new-shipment 
+  "Warehouse A"
+  "Store B"
+  u2000
+  u100000
+  u15000)
+;; Returns shipment ID: u1
+
+;; Carriers submit bids
+(contract-call? .freight-ledger submit-carrier-bid u1 u12000)
+
+;; Shipper accepts best bid
+(contract-call? .freight-ledger accept-carrier-bid u1 'SP..CARRIER)
+```
+
+### 3. Shipment Execution
+```clarity
+;; Carrier starts transit
+(contract-call? .freight-ledger initiate-shipment-transit u1)
+
+;; Shipper confirms delivery
+(contract-call? .freight-ledger finalize-shipment-delivery u1)
+;; Payment automatically distributed
+```
+
+### 4. Rating
+```clarity
+;; Shipper rates carrier
+(contract-call? .freight-ledger submit-carrier-rating 'SP..CARRIER u5)
+```
+
+---
+
+##  Fee Structure
+**Platform Fee Calculation:**
+```
+Platform Fee = (Total Payment × Platform Fee Basis Points) ÷ 10,000
+
+Default (2.5%):
+Platform Fee = (Total Payment × 250) ÷ 10,000
+
+Example:
+Total Payment: 10,000 STX
+Platform Fee: (10,000 × 250) ÷ 10,000 = 250 STX
+Carrier Receives: 9,750 STX
+```
+
+---
+
+##  Security Considerations
+1. **Input Validation**: All user inputs are validated before use
+2. **Access Control**: Functions check caller permissions
+3. **Status Checks**: State transitions are validated
+4. **Escrow Protection**: Funds locked until legitimate completion
+5. **Admin Safeguards**: Critical functions require admin authorization
+
+---
